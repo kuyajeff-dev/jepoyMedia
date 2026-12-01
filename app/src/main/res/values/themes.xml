@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.JepoyMedia"
+        parent="android:Theme.Material.Light.NoActionBar">
+
+        <item name="android:windowBackground">#080014</item>
+        <item name="android:statusBarColor">#080014</item>
+        <item name="android:navigationBarColor">#080014</item>
+        <item name="android:windowLightStatusBar">false</item>
+
+    </style>
+</resources>

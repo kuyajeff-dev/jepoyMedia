@@ -4,60 +4,32 @@ package com.jepoyd.jepoymedia.ui.video
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.pm.ActivityInfo
-import android.os.SystemClock
-import android.view.MotionEvent
+import android.view.Window
 import android.view.ViewGroup
+import android.widget.Toast
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 
 import com.jepoyd.jepoymedia.data.model.Video
+import com.jepoyd.jepoymedia.ui.floating.FloatingVideoManager
 
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 private val PlayerBackground = Color.Black
-
-private fun Context.findActivity(): Activity? {
-    var currentContext = this
-
-    while (currentContext is ContextWrapper) {
-        if (currentContext is Activity) {
-            return currentContext
-        }
-
-        currentContext = currentContext.baseContext
-    }
-
-    return currentContext as? Activity
-}
 
 @Composable
 fun VideoPlayerScreen(
@@ -68,239 +40,240 @@ fun VideoPlayerScreen(
 ) {
     val context = LocalContext.current
 
-    val activity = remember(context) {
-        context.findActivity()
+    val playerWindow = remember(context) {
+        findActivityWindow(context)
     }
 
-    val previousOrientation = remember(activity) {
-        activity?.requestedOrientation
-            ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    val progressManager = remember(context) {
+        VideoProgressManager(context)
     }
 
-    DisposableEffect(activity) {
-        val window = activity?.window
+    val playerController =
+        rememberVideoPlayerController(
+            context = context,
+            video = video,
+            progressManager = progressManager
+        )
 
-        activity?.requestedOrientation =
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    val exoPlayer = playerController.player
 
-        if (window != null) {
-            val controller =
-                WindowCompat.getInsetsController(
-                    window,
-                    window.decorView
-                )
+    val isVideoPlaying =
+        playerController.isPlaying.value
 
-            controller.hide(
-                WindowInsetsCompat.Type.systemBars()
-            )
+    val playbackSpeed =
+        playerController.playbackSpeed.value
 
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat
-                    .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+    // Aspect ratio selection
+    var selectedAspectRatio by remember(video.id) {
+        mutableStateOf("Fit")
+    }
 
+    // Menu states
+    var showMenu by remember {
+        mutableStateOf(false)
+    }
+
+    var showSpeedPanel by remember {
+        mutableStateOf(false)
+    }
+
+    var showDisplaySettings by remember {
+        mutableStateOf(false)
+    }
+
+    // Brightness state
+    var displayBrightness by remember {
+        mutableStateOf(0.5f)
+    }
+
+    // Gesture indicator state
+    var gestureType by remember {
+        mutableStateOf("")
+    }
+
+    var gestureValue by remember {
+        mutableStateOf(0.5f)
+    }
+
+    // Remember original brightness
+    val originalWindowBrightness = remember(playerWindow) {
+        playerWindow?.attributes?.screenBrightness ?: -1f
+    }
+
+    // Restore original brightness
+    DisposableEffect(playerWindow) {
         onDispose {
-            activity?.requestedOrientation = previousOrientation
-
-            if (window != null) {
-                WindowCompat.getInsetsController(
-                    window,
-                    window.decorView
-                ).show(
-                    WindowInsetsCompat.Type.systemBars()
-                )
+            playerWindow?.let { window ->
+                val params = window.attributes
+                params.screenBrightness = originalWindowBrightness
+                window.attributes = params
             }
         }
     }
 
+    // Apply brightness adjustment
+    fun applyBrightness(change: Float) {
+
+        displayBrightness =
+            (displayBrightness + change).coerceIn(0f, 1f)
+
+        playerWindow?.let { window ->
+            val params = window.attributes
+            params.screenBrightness = displayBrightness
+            window.attributes = params
+        }
+    }
+
+    // Reset brightness
+    fun resetBrightness() {
+
+        playerWindow?.let { window ->
+            val params = window.attributes
+            params.screenBrightness = -1f
+            window.attributes = params
+        }
+
+        displayBrightness = 0.5f
+    }
+
+    // Start floating video
+    fun startFloatingVideo() {
+
+        val activity = findActivity(context)
+
+        if (activity == null) {
+            Toast.makeText(
+                context,
+                "Unable to access the current activity",
+                Toast.LENGTH_SHORT
+            ).show()
+
+            return
+        }
+
+        val started =
+            FloatingVideoManager.startFloating(
+                activity = activity,
+                player = exoPlayer
+            )
+
+        if (!started) {
+
+            Toast.makeText(
+                context,
+                "Allow JepoyMedia to display over other apps. Return to the player and tap the floating button again.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    // Player lifecycle
+    VideoPlayerLifecycle(
+        isPlaying = isVideoPlaying
+    )
+
+    // Back button handling
     BackHandler {
-        onBack()
+
+        if (showDisplaySettings) {
+            showDisplaySettings = false
+
+        } else if (showSpeedPanel) {
+            showSpeedPanel = false
+
+        } else if (showMenu) {
+            showMenu = false
+
+        } else {
+            onBack()
+        }
     }
 
-    // ExoPlayer instance.
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build()
-    }
-
-    // Persistent playback and progress storage.
-    val playbackPreferences = remember(context) {
-        context.getSharedPreferences(
-            "video_playback_positions",
-            Context.MODE_PRIVATE
-        )
-    }
-
-    val positionKey = "video_position_${video.id}"
-    val progressKey = "video_progress_${video.id}"
-    val durationKey = "video_duration_${video.id}"
-
-    // Load video and restore its saved playback position.
-    LaunchedEffect(video.id, video.uri) {
-
-        val savedPosition = playbackPreferences.getLong(
-            positionKey,
-            0L
-        )
-
-        exoPlayer.setMediaItem(
-            MediaItem.fromUri(video.uri),
-            savedPosition
-        )
-
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
-    }
-
-    // Automatically save watch progress every second.
-    LaunchedEffect(video.id) {
+    // Save playback progress every second
+    LaunchedEffect(video.id, exoPlayer) {
 
         while (true) {
 
             delay(1000)
 
-            val currentPosition = exoPlayer.currentPosition
-            val duration = exoPlayer.duration
-
-            if (
-                duration > 0L &&
-                currentPosition > 0L
-            ) {
-
-                val editor = playbackPreferences.edit()
-
-                // Save total video duration.
-                editor.putLong(
-                    durationKey,
-                    duration
-                )
-
-                if (
-                    currentPosition >= duration - 1000L
-                ) {
-
-                    // Finished video: retain 100% progress.
-                    editor.putLong(
-                        progressKey,
-                        duration
-                    )
-
-                    // Reopen finished video from beginning.
-                    editor.remove(positionKey)
-
-                } else {
-
-                    // Save watched progress.
-                    editor.putLong(
-                        progressKey,
-                        currentPosition.coerceAtMost(duration)
-                    )
-
-                    // Save resume position.
-                    editor.putLong(
-                        positionKey,
-                        currentPosition
-                    )
-                }
-
-                editor.apply()
-            }
+            progressManager.savePlayer(
+                videoId = video.id.toString(),
+                player = exoPlayer
+            )
         }
     }
 
-    // Save final playback progress when switching or leaving.
+    // Save progress when leaving or changing video
     DisposableEffect(exoPlayer, video.id) {
 
         onDispose {
-
-            val currentPosition = exoPlayer.currentPosition
-            val duration = exoPlayer.duration
-
-            if (
-                duration > 0L &&
-                currentPosition > 0L
-            ) {
-
-                val editor = playbackPreferences.edit()
-
-                editor.putLong(
-                    durationKey,
-                    duration
-                )
-
-                if (
-                    currentPosition >= duration - 1000L
-                ) {
-
-                    // Preserve completed progress.
-                    editor.putLong(
-                        progressKey,
-                        duration
-                    )
-
-                    editor.remove(positionKey)
-
-                } else {
-
-                    editor.putLong(
-                        progressKey,
-                        currentPosition.coerceAtMost(duration)
-                    )
-
-                    editor.putLong(
-                        positionKey,
-                        currentPosition
-                    )
-                }
-
-                editor.apply()
-            }
+            progressManager.savePlayer(
+                videoId = video.id.toString(),
+                player = exoPlayer
+            )
         }
     }
 
-    // Release ExoPlayer when leaving the player screen.
-    DisposableEffect(exoPlayer) {
-        onDispose {
-            exoPlayer.release()
-        }
-    }
-
-    // Previous and next video information.
+    // Current playlist position
     val currentIndex = remember(video.id, videoList) {
-        videoList.indexOfFirst { it.id == video.id }
+        videoList.indexOfFirst {
+            it.id == video.id
+        }
     }
 
     val hasPrevious = currentIndex > 0
 
-    val hasNext = currentIndex >= 0 &&
-        currentIndex < videoList.lastIndex
+    val hasNext =
+        currentIndex >= 0 &&
+            currentIndex < videoList.lastIndex
 
+    // Horizontal swipe
     var dragAmount by remember {
         mutableStateOf(0f)
+    }
+
+    // Automatically close speed panel
+    LaunchedEffect(showSpeedPanel) {
+
+        if (showSpeedPanel) {
+            delay(6000)
+            showSpeedPanel = false
+        }
+    }
+
+    // Automatically hide gesture indicator
+    LaunchedEffect(gestureType, gestureValue) {
+
+        if (gestureType.isNotEmpty()) {
+            delay(900)
+            gestureType = ""
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(PlayerBackground)
-
-            // Swipe left/right to change videos.
             .pointerInput(currentIndex, videoList) {
 
                 detectHorizontalDragGestures(
+
                     onDragEnd = {
 
                         if (abs(dragAmount) > 90f) {
 
-                            if (dragAmount < 0f && hasNext) {
-
+                            if (
+                                dragAmount < 0f &&
+                                hasNext
+                            ) {
                                 onVideoChange(
                                     videoList[currentIndex + 1]
                                 )
 
                             } else if (
-                                dragAmount > 0f && hasPrevious
+                                dragAmount > 0f &&
+                                hasPrevious
                             ) {
-
                                 onVideoChange(
                                     videoList[currentIndex - 1]
                                 )
@@ -309,172 +282,346 @@ fun VideoPlayerScreen(
 
                         dragAmount = 0f
                     },
+
                     onDragCancel = {
                         dragAmount = 0f
                     },
-                    onHorizontalDrag = { _, dragDelta ->
-                        dragAmount += dragDelta
+
+                    onHorizontalDrag = { _, delta ->
+                        dragAmount += delta
                     }
                 )
             }
     ) {
 
-        // Video player with double-tap seeking.
+        // ----------------------------------------
+        // MAIN VIDEO PLAYER
+        // ----------------------------------------
+
         AndroidView(
-            factory = { viewContext: Context ->
 
-                object : PlayerView(viewContext) {
+            factory = { viewContext ->
 
-                    private var lastTapTime = 0L
-                    private var lastTapX = 0f
-                    private var lastTapY = 0f
-
-                    override fun dispatchTouchEvent(
-                        event: MotionEvent
-                    ): Boolean {
-
-                        if (
-                            event.action == MotionEvent.ACTION_UP
-                        ) {
-
-                            val now =
-                                SystemClock.elapsedRealtime()
-
-                            val deltaTime =
-                                now - lastTapTime
-
-                            val deltaX =
-                                abs(event.x - lastTapX)
-
-                            val deltaY =
-                                abs(event.y - lastTapY)
-
-                            if (
-                                deltaTime in 1..350 &&
-                                deltaX < 60f &&
-                                deltaY < 60f
-                            ) {
-
-                                if (event.x < width / 2f) {
-
-                                    // Double-tap left: rewind 10 seconds.
-                                    val newPosition =
-                                        (
-                                            exoPlayer.currentPosition -
-                                                10_000L
-                                        ).coerceAtLeast(0L)
-
-                                    exoPlayer.seekTo(newPosition)
-
-                                } else {
-
-                                    // Double-tap right: forward 10 seconds.
-                                    val newPosition =
-                                        exoPlayer.currentPosition +
-                                            10_000L
-
-                                    val duration =
-                                        exoPlayer.duration
-
-                                    exoPlayer.seekTo(
-                                        if (duration > 0L) {
-                                            newPosition.coerceAtMost(
-                                                duration
-                                            )
-                                        } else {
-                                            newPosition
-                                        }
-                                    )
-                                }
-
-                                lastTapTime = 0L
-
-                                return true
-                            }
-
-                            lastTapTime = now
-                            lastTapX = event.x
-                            lastTapY = event.y
-                        }
-
-                        return super.dispatchTouchEvent(event)
-                    }
-                }.apply {
+                VideoPlayerGestureView(
+                    context = viewContext,
+                    exoPlayer = exoPlayer
+                ).apply {
 
                     player = exoPlayer
+
                     useController = true
                     controllerAutoShow = true
 
                     resizeMode =
                         AspectRatioFrameLayout.RESIZE_MODE_FIT
 
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
+                    // Register the original video surface.
+                    FloatingVideoManager.registerOriginalPlayerView(
+                        this
                     )
+
+                    // Floating video button
+                    onPictureInPictureClick = {
+                        startFloatingVideo()
+                    }
+
+                    // Center long press opens speed panel
+                    onLongPress = {
+                        showSpeedPanel = true
+                    }
+
+                    // Continuous playback speed gesture
+                    onPlaybackSpeedChange = { speed ->
+                        playerController.setPlaybackSpeed(speed)
+                    }
+
+                    // Left-side brightness gesture
+                    onBrightnessChange = { change ->
+
+                        applyBrightness(change)
+
+                        gestureValue = displayBrightness
+                        gestureType = "brightness"
+                    }
+
+                    // Right-side volume gesture
+                    onVolumeChange = { value ->
+
+                        gestureValue = value
+                        gestureType = "volume"
+                    }
+
+                    // Gesture indicator
+                    onGestureIndicator = { type, value ->
+
+                        gestureType = type
+
+                        if (
+                            type == "volume" ||
+                            type == "speed"
+                        ) {
+                            gestureValue = value
+                        }
+                    }
+
+                    layoutParams =
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                 }
             },
+
             update = { playerView ->
+
                 playerView.player = exoPlayer
+
+                // Keep the original PlayerView registered.
+                FloatingVideoManager.registerOriginalPlayerView(
+                    playerView
+                )
+
+                // Apply selected aspect ratio
+                playerView.resizeMode =
+                    when (selectedAspectRatio) {
+
+                        "Fit" ->
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+
+                        "Fill" ->
+                            AspectRatioFrameLayout.RESIZE_MODE_FILL
+
+                        "Zoom" ->
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+
+                        "Stretch" ->
+                            AspectRatioFrameLayout.RESIZE_MODE_FILL
+
+                        else ->
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+
+                // Floating video callback
+                playerView.onPictureInPictureClick = {
+                    startFloatingVideo()
+                }
+
+                // Long press callback
+                playerView.onLongPress = {
+                    showSpeedPanel = true
+                }
+
+                // Playback speed callback
+                playerView.onPlaybackSpeedChange = { speed ->
+                    playerController.setPlaybackSpeed(speed)
+                }
+
+                // Brightness callback
+                playerView.onBrightnessChange = { change ->
+
+                    applyBrightness(change)
+
+                    gestureValue = displayBrightness
+                    gestureType = "brightness"
+                }
+
+                // Volume callback
+                playerView.onVolumeChange = { value ->
+
+                    gestureValue = value
+                    gestureType = "volume"
+                }
+
+                // Gesture indicator callback
+                playerView.onGestureIndicator = { type, value ->
+
+                    gestureType = type
+
+                    if (
+                        type == "volume" ||
+                        type == "speed"
+                    ) {
+                        gestureValue = value
+                    }
+                }
             },
+
             modifier = Modifier.fillMaxSize()
         )
 
-        // Video title and back button.
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .background(Color(0x99000000))
-                .padding(
-                    horizontal = 12.dp,
-                    vertical = 14.dp
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        // ----------------------------------------
+        // BRIGHTNESS AND VOLUME INDICATOR
+        // ----------------------------------------
+
+        if (gestureType.isNotEmpty()) {
+
+            VideoGestureIndicator(
+                gestureType = gestureType,
+                value = gestureValue,
+
+                modifier = Modifier
+                    .align(
+                        if (gestureType == "brightness") {
+                            Alignment.CenterStart
+                        } else {
+                            Alignment.CenterEnd
+                        }
+                    )
+                    .padding(horizontal = 24.dp)
+            )
+        }
+
+        // ----------------------------------------
+        // PLAYBACK SPEED OVERLAY
+        // ----------------------------------------
+
+        if (showSpeedPanel) {
+
+            PlaybackSpeedOverlay(
+                playbackSpeed = playbackSpeed,
+
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 56.dp),
+
+                onSpeedChange = { speed ->
+                    playerController.setPlaybackSpeed(speed)
+                },
+
+                onSpeedSelected = { speed ->
+
+                    playerController.setPlaybackSpeed(speed)
+                    showSpeedPanel = false
+                }
+            )
+        }
+
+        // ----------------------------------------
+        // PLAYER HEADER AND THREE-DOT MENU
+        // ----------------------------------------
+
+        VideoPlayerHeader(
+            title = video.title,
+
+            showMenu = showMenu,
+
+            onBack = onBack,
+
+            onMenuClick = {
+                showMenu = true
+            },
+
+            onMenuDismiss = {
+                showMenu = false
+            },
+
+            onPlaybackSpeed = {
+                showMenu = false
+                showSpeedPanel = true
+            },
+
+            onNormalSpeed = {
+                playerController.resetPlaybackSpeed()
+                showMenu = false
+            },
+
+            selectedAspectRatio = selectedAspectRatio,
+
+            onAspectRatio = { selected ->
+
+                selectedAspectRatio = selected
+                showMenu = false
+            },
+
+            onAction = { action ->
+
+                when (action) {
+
+                    "Display Settings" -> {
+
+                        showMenu = false
+                        showDisplaySettings = true
+                    }
+                }
+            }
+        )
+
+        // ----------------------------------------
+        // DISPLAY SETTINGS PANEL
+        // ----------------------------------------
+
+        if (showDisplaySettings) {
 
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF292137))
-                    .clickable {
-                        onBack()
-                    },
+                    .fillMaxSize()
+                    .background(Color(0x66000000)),
+
                 contentAlignment = Alignment.Center
             ) {
 
-                Text(
-                    text = "‹",
-                    color = Color.White,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                VideoDisplaySettings(
+                    brightness = displayBrightness,
 
-            Spacer(modifier = Modifier.width(12.dp))
+                    onBrightnessChange = { value ->
 
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
+                        displayBrightness =
+                            value.coerceIn(0f, 1f)
 
-                Text(
-                    text = "NOW PLAYING",
-                    color = Color(0xFFB99AFF),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
-                )
+                        playerWindow?.let { window ->
 
-                Text(
-                    text = video.title,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                            val params = window.attributes
+
+                            params.screenBrightness =
+                                displayBrightness
+
+                            window.attributes = params
+                        }
+                    },
+
+                    onResetBrightness = {
+                        resetBrightness()
+                    },
+
+                    onClose = {
+                        showDisplaySettings = false
+                    }
                 )
             }
         }
     }
 }
+
+// --------------------------------------------
+// FIND ACTIVITY FROM COMPOSE CONTEXT
+// --------------------------------------------
+
+private fun findActivity(
+    context: Context
+): Activity? {
+
+    var currentContext = context
+
+    while (currentContext is ContextWrapper) {
+
+        if (currentContext is Activity) {
+            return currentContext
+        }
+
+        currentContext = currentContext.baseContext
+    }
+
+    return null
+}
+
+// --------------------------------------------
+// FIND ACTIVITY WINDOW
+// --------------------------------------------
+
+private fun findActivityWindow(
+    context: Context
+): Window? {
+
+    return findActivity(context)?.window
+}
+

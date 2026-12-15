@@ -1,4 +1,3 @@
-
 package com.jepoyd.jepoymedia.ui.video
 
 import android.app.Activity
@@ -10,13 +9,12 @@ import android.widget.Toast
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -27,7 +25,6 @@ import com.jepoyd.jepoymedia.data.model.Video
 import com.jepoyd.jepoymedia.ui.floating.FloatingVideoManager
 
 import kotlinx.coroutines.delay
-import kotlin.math.abs
 
 private val PlayerBackground = Color.Black
 
@@ -39,6 +36,57 @@ fun VideoPlayerScreen(
     onVideoChange: (Video) -> Unit
 ) {
     val context = LocalContext.current
+
+    // ----------------------------------------
+    // PLAYING QUEUE
+    // ----------------------------------------
+
+    val queueVideos = remember {
+        mutableStateListOf<Video>().apply {
+            addAll(videoList)
+        }
+    }
+
+    // Synchronize newly loaded library videos.
+    // Existing queue order is preserved.
+    LaunchedEffect(videoList) {
+
+        if (queueVideos.isEmpty()) {
+            queueVideos.addAll(videoList)
+        } else {
+            videoList.forEach { libraryVideo ->
+
+                val exists = queueVideos.any {
+                    it.id == libraryVideo.id
+                }
+
+                if (!exists) {
+                    queueVideos.add(libraryVideo)
+                }
+            }
+        }
+
+        // Keep the currently playing video in the queue.
+        if (queueVideos.none { it.id == video.id }) {
+            queueVideos.add(0, video)
+        }
+    }
+
+    var showQueuePanel by remember {
+        mutableStateOf(false)
+    }
+
+    fun moveQueueVideo(from: Int, to: Int) {
+
+        if (
+            from in queueVideos.indices &&
+            to in queueVideos.indices &&
+            from != to
+        ) {
+            val movedVideo = queueVideos.removeAt(from)
+            queueVideos.add(to, movedVideo)
+        }
+    }
 
     val playerWindow = remember(context) {
         findActivityWindow(context)
@@ -63,12 +111,18 @@ fun VideoPlayerScreen(
     val playbackSpeed =
         playerController.playbackSpeed.value
 
-    // Aspect ratio selection
+    // ----------------------------------------
+    // ASPECT RATIO
+    // ----------------------------------------
+
     var selectedAspectRatio by remember(video.id) {
         mutableStateOf("Fit")
     }
 
-    // Menu states
+    // ----------------------------------------
+    // MENU STATES
+    // ----------------------------------------
+
     var showMenu by remember {
         mutableStateOf(false)
     }
@@ -81,12 +135,18 @@ fun VideoPlayerScreen(
         mutableStateOf(false)
     }
 
-    // Brightness state
+    // ----------------------------------------
+    // BRIGHTNESS
+    // ----------------------------------------
+
     var displayBrightness by remember {
         mutableStateOf(0.5f)
     }
 
-    // Gesture indicator state
+    // ----------------------------------------
+    // GESTURE INDICATOR
+    // ----------------------------------------
+
     var gestureType by remember {
         mutableStateOf("")
     }
@@ -95,53 +155,75 @@ fun VideoPlayerScreen(
         mutableStateOf(0.5f)
     }
 
-    // Remember original brightness
+    // Remember original brightness.
     val originalWindowBrightness = remember(playerWindow) {
         playerWindow?.attributes?.screenBrightness ?: -1f
     }
 
-    // Restore original brightness
+    // Restore original brightness.
     DisposableEffect(playerWindow) {
+
         onDispose {
             playerWindow?.let { window ->
+
                 val params = window.attributes
-                params.screenBrightness = originalWindowBrightness
+
+                params.screenBrightness =
+                    originalWindowBrightness
+
                 window.attributes = params
             }
         }
     }
 
-    // Apply brightness adjustment
+    // ----------------------------------------
+    // APPLY BRIGHTNESS
+    // ----------------------------------------
+
     fun applyBrightness(change: Float) {
 
         displayBrightness =
             (displayBrightness + change).coerceIn(0f, 1f)
 
         playerWindow?.let { window ->
+
             val params = window.attributes
-            params.screenBrightness = displayBrightness
+
+            params.screenBrightness =
+                displayBrightness
+
             window.attributes = params
         }
     }
 
-    // Reset brightness
+    // ----------------------------------------
+    // RESET BRIGHTNESS
+    // ----------------------------------------
+
     fun resetBrightness() {
 
         playerWindow?.let { window ->
+
             val params = window.attributes
+
             params.screenBrightness = -1f
+
             window.attributes = params
         }
 
         displayBrightness = 0.5f
     }
 
-    // Start floating video
+    // ----------------------------------------
+    // START FLOATING VIDEO
+    // ----------------------------------------
+
     fun startFloatingVideo() {
 
         val activity = findActivity(context)
 
         if (activity == null) {
+
             Toast.makeText(
                 context,
                 "Unable to access the current activity",
@@ -167,29 +249,48 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Player lifecycle
+    // ----------------------------------------
+    // PLAYER LIFECYCLE
+    // ----------------------------------------
+
     VideoPlayerLifecycle(
         isPlaying = isVideoPlaying
     )
 
-    // Back button handling
+    // ----------------------------------------
+    // BACK BUTTON HANDLING
+    // ----------------------------------------
+
     BackHandler {
 
-        if (showDisplaySettings) {
-            showDisplaySettings = false
+        when {
 
-        } else if (showSpeedPanel) {
-            showSpeedPanel = false
+            showQueuePanel -> {
+                showQueuePanel = false
+            }
 
-        } else if (showMenu) {
-            showMenu = false
+            showDisplaySettings -> {
+                showDisplaySettings = false
+            }
 
-        } else {
-            onBack()
+            showSpeedPanel -> {
+                showSpeedPanel = false
+            }
+
+            showMenu -> {
+                showMenu = false
+            }
+
+            else -> {
+                onBack()
+            }
         }
     }
 
-    // Save playback progress every second
+    // ----------------------------------------
+    // SAVE PLAYBACK PROGRESS
+    // ----------------------------------------
+
     LaunchedEffect(video.id, exoPlayer) {
 
         while (true) {
@@ -203,10 +304,11 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Save progress when leaving or changing video
+    // Save progress when leaving or changing video.
     DisposableEffect(exoPlayer, video.id) {
 
         onDispose {
+
             progressManager.savePlayer(
                 videoId = video.id.toString(),
                 player = exoPlayer
@@ -214,89 +316,75 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Current playlist position
-    val currentIndex = remember(video.id, videoList) {
-        videoList.indexOfFirst {
-            it.id == video.id
+    // ----------------------------------------
+    // CURRENT QUEUE POSITION
+    // ----------------------------------------
+
+    val currentIndex = queueVideos.indexOfFirst {
+        it.id == video.id
+    }
+
+    /*
+     * Gesture direction:
+     *
+     * -1 = previous video
+     *  1 = next video
+     *
+     * The gesture view calls this callback after
+     * detecting a horizontal swipe.
+     */
+
+    val handleQueueSwipe: (Int) -> Unit = { direction ->
+
+        val nextIndex = currentIndex + direction
+
+        if (
+            currentIndex >= 0 &&
+            nextIndex in queueVideos.indices
+        ) {
+            onVideoChange(
+                queueVideos[nextIndex]
+            )
         }
     }
 
-    val hasPrevious = currentIndex > 0
+    // ----------------------------------------
+    // AUTO CLOSE SPEED PANEL
+    // ----------------------------------------
 
-    val hasNext =
-        currentIndex >= 0 &&
-            currentIndex < videoList.lastIndex
-
-    // Horizontal swipe
-    var dragAmount by remember {
-        mutableStateOf(0f)
-    }
-
-    // Automatically close speed panel
     LaunchedEffect(showSpeedPanel) {
 
         if (showSpeedPanel) {
+
             delay(6000)
+
             showSpeedPanel = false
         }
     }
 
-    // Automatically hide gesture indicator
+    // ----------------------------------------
+    // AUTO HIDE GESTURE INDICATOR
+    // ----------------------------------------
+
     LaunchedEffect(gestureType, gestureValue) {
 
         if (gestureType.isNotEmpty()) {
+
             delay(900)
+
             gestureType = ""
         }
     }
+
+    // ----------------------------------------
+    // MAIN PLAYER
+    // ----------------------------------------
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(PlayerBackground)
-            .pointerInput(currentIndex, videoList) {
-
-                detectHorizontalDragGestures(
-
-                    onDragEnd = {
-
-                        if (abs(dragAmount) > 90f) {
-
-                            if (
-                                dragAmount < 0f &&
-                                hasNext
-                            ) {
-                                onVideoChange(
-                                    videoList[currentIndex + 1]
-                                )
-
-                            } else if (
-                                dragAmount > 0f &&
-                                hasPrevious
-                            ) {
-                                onVideoChange(
-                                    videoList[currentIndex - 1]
-                                )
-                            }
-                        }
-
-                        dragAmount = 0f
-                    },
-
-                    onDragCancel = {
-                        dragAmount = 0f
-                    },
-
-                    onHorizontalDrag = { _, delta ->
-                        dragAmount += delta
-                    }
-                )
-            }
     ) {
-
-        // ----------------------------------------
-        // MAIN VIDEO PLAYER
-        // ----------------------------------------
 
         AndroidView(
 
@@ -315,43 +403,66 @@ fun VideoPlayerScreen(
                     resizeMode =
                         AspectRatioFrameLayout.RESIZE_MODE_FIT
 
-                    // Register the original video surface.
                     FloatingVideoManager.registerOriginalPlayerView(
                         this
                     )
 
-                    // Floating video button
+                    // --------------------------------
+                    // FLOATING VIDEO / PIP
+                    // --------------------------------
+
                     onPictureInPictureClick = {
                         startFloatingVideo()
                     }
 
-                    // Center long press opens speed panel
+                    // --------------------------------
+                    // LONG PRESS
+                    // --------------------------------
+
                     onLongPress = {
                         showSpeedPanel = true
                     }
 
-                    // Continuous playback speed gesture
+                    // --------------------------------
+                    // PLAYBACK SPEED
+                    // --------------------------------
+
                     onPlaybackSpeedChange = { speed ->
-                        playerController.setPlaybackSpeed(speed)
+
+                        playerController.setPlaybackSpeed(
+                            speed
+                        )
                     }
 
-                    // Left-side brightness gesture
+                    // --------------------------------
+                    // BRIGHTNESS GESTURE
+                    // --------------------------------
+
                     onBrightnessChange = { change ->
 
                         applyBrightness(change)
 
-                        gestureValue = displayBrightness
+                        gestureValue =
+                            displayBrightness
+
                         gestureType = "brightness"
                     }
 
-                    // Right-side volume gesture
+                    // --------------------------------
+                    // VOLUME GESTURE
+                    // --------------------------------
+
                     onVolumeChange = { value ->
 
                         gestureValue = value
+
                         gestureType = "volume"
                     }
 
-                    // Gesture indicator
+                    // --------------------------------
+                    // GESTURE INDICATOR
+                    // --------------------------------
+
                     onGestureIndicator = { type, value ->
 
                         gestureType = type
@@ -363,6 +474,16 @@ fun VideoPlayerScreen(
                             gestureValue = value
                         }
                     }
+
+                    // --------------------------------
+                    // HORIZONTAL QUEUE SWIPE
+                    // --------------------------------
+
+                    onHorizontalSwipe = handleQueueSwipe
+
+                    // --------------------------------
+                    // VIEW SIZE
+                    // --------------------------------
 
                     layoutParams =
                         ViewGroup.LayoutParams(
@@ -376,12 +497,14 @@ fun VideoPlayerScreen(
 
                 playerView.player = exoPlayer
 
-                // Keep the original PlayerView registered.
                 FloatingVideoManager.registerOriginalPlayerView(
                     playerView
                 )
 
-                // Apply selected aspect ratio
+                // --------------------------------
+                // ASPECT RATIO
+                // --------------------------------
+
                 playerView.resizeMode =
                     when (selectedAspectRatio) {
 
@@ -401,38 +524,62 @@ fun VideoPlayerScreen(
                             AspectRatioFrameLayout.RESIZE_MODE_FIT
                     }
 
-                // Floating video callback
+                // --------------------------------
+                // FLOATING VIDEO / PIP
+                // --------------------------------
+
                 playerView.onPictureInPictureClick = {
                     startFloatingVideo()
                 }
 
-                // Long press callback
+                // --------------------------------
+                // LONG PRESS
+                // --------------------------------
+
                 playerView.onLongPress = {
                     showSpeedPanel = true
                 }
 
-                // Playback speed callback
+                // --------------------------------
+                // PLAYBACK SPEED
+                // --------------------------------
+
                 playerView.onPlaybackSpeedChange = { speed ->
-                    playerController.setPlaybackSpeed(speed)
+
+                    playerController.setPlaybackSpeed(
+                        speed
+                    )
                 }
 
-                // Brightness callback
+                // --------------------------------
+                // BRIGHTNESS GESTURE
+                // --------------------------------
+
                 playerView.onBrightnessChange = { change ->
 
                     applyBrightness(change)
 
-                    gestureValue = displayBrightness
+                    gestureValue =
+                        displayBrightness
+
                     gestureType = "brightness"
                 }
 
-                // Volume callback
+                // --------------------------------
+                // VOLUME GESTURE
+                // --------------------------------
+
                 playerView.onVolumeChange = { value ->
 
                     gestureValue = value
+
                     gestureType = "volume"
                 }
 
-                // Gesture indicator callback
+                // --------------------------------
+                // GESTURE INDICATOR
+                // --------------------------------
+
                 playerView.onGestureIndicator = { type, value ->
 
                     gestureType = type
@@ -444,6 +591,13 @@ fun VideoPlayerScreen(
                         gestureValue = value
                     }
                 }
+
+                // --------------------------------
+                // HORIZONTAL QUEUE SWIPE
+                // --------------------------------
+
+                playerView.onHorizontalSwipe =
+                    handleQueueSwipe
             },
 
             modifier = Modifier.fillMaxSize()
@@ -485,12 +639,18 @@ fun VideoPlayerScreen(
                     .padding(top = 56.dp),
 
                 onSpeedChange = { speed ->
-                    playerController.setPlaybackSpeed(speed)
+
+                    playerController.setPlaybackSpeed(
+                        speed
+                    )
                 },
 
                 onSpeedSelected = { speed ->
 
-                    playerController.setPlaybackSpeed(speed)
+                    playerController.setPlaybackSpeed(
+                        speed
+                    )
+
                     showSpeedPanel = false
                 }
             )
@@ -516,12 +676,16 @@ fun VideoPlayerScreen(
             },
 
             onPlaybackSpeed = {
+
                 showMenu = false
+
                 showSpeedPanel = true
             },
 
             onNormalSpeed = {
+
                 playerController.resetPlaybackSpeed()
+
                 showMenu = false
             },
 
@@ -530,6 +694,7 @@ fun VideoPlayerScreen(
             onAspectRatio = { selected ->
 
                 selectedAspectRatio = selected
+
                 showMenu = false
             },
 
@@ -537,9 +702,17 @@ fun VideoPlayerScreen(
 
                 when (action) {
 
+                    "Playing Queue" -> {
+
+                        showMenu = false
+
+                        showQueuePanel = true
+                    }
+
                     "Display Settings" -> {
 
                         showMenu = false
+
                         showDisplaySettings = true
                     }
                 }
@@ -589,29 +762,63 @@ fun VideoPlayerScreen(
                 )
             }
         }
-    }
-}
 
-// --------------------------------------------
-// FIND ACTIVITY FROM COMPOSE CONTEXT
-// --------------------------------------------
+        // ----------------------------------------
+        // PLAYING QUEUE PANEL
+        // ----------------------------------------
 
-private fun findActivity(
-    context: Context
-): Activity? {
+        if (showQueuePanel) {
 
-    var currentContext = context
+            // Dark background overlay.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable {
+                        showQueuePanel = false
+                    }
+            )
 
-    while (currentContext is ContextWrapper) {
+            // Queue panel.
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.CenterEnd
+            ) {
 
-        if (currentContext is Activity) {
-            return currentContext
+                VideoPlayingQueuePanel(
+                    videos = queueVideos.toList(),
+
+                    currentVideoId = video.id.toString(),
+
+                    onVideoSelected = { selectedVideo ->
+
+                        showQueuePanel = false
+
+                        onVideoChange(selectedVideo)
+                    },
+
+                    onVideoRemoved = { removedVideo ->
+
+                        if (removedVideo.id != video.id) {
+
+                            queueVideos.removeAll {
+                                it.id == removedVideo.id
+                            }
+                        }
+                    },
+
+                    onMoveVideo = { from, to ->
+
+                        moveQueueVideo(from, to)
+                    },
+
+                    onClose = {
+                        showQueuePanel = false
+                    }
+                )
+            }
         }
-
-        currentContext = currentContext.baseContext
     }
-
-    return null
 }
 
 // --------------------------------------------
@@ -624,4 +831,3 @@ private fun findActivityWindow(
 
     return findActivity(context)?.window
 }
-

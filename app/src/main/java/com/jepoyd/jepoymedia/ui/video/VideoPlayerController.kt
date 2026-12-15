@@ -97,6 +97,8 @@ fun rememberVideoPlayerController(
     // Load the selected video without interrupting
     // the same video when the floating window is active.
     LaunchedEffect(video.id, video.uri) {
+    
+        progressManager.saveLastPlayedVideo(video.id.toString())
 
         val currentUri = player.currentMediaItem
             ?.localConfiguration

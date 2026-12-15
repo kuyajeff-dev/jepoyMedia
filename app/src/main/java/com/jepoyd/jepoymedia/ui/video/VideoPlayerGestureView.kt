@@ -38,14 +38,17 @@ class VideoPlayerGestureView(
 
     var onPictureInPictureClick: (() -> Unit)? = null
 
+    // Direction:
+    // -1 = previous video
+    //  1 = next video
+    var onHorizontalSwipe: ((Int) -> Unit)? = null
+
     // ------------------------------------------------
-    // PICTURE-IN-PICTURE BUTTON
+    // PIP BUTTON
     // ------------------------------------------------
 
     private var pipButton: ImageButton? = null
-
     private var pipInstallAttempts = 0
-
     private var controllerTouch = false
 
     // ------------------------------------------------
@@ -57,11 +60,13 @@ class VideoPlayerGestureView(
             as AudioManager
 
     // ------------------------------------------------
-    // TOUCH VARIABLES
+    // TOUCH STATE
     // ------------------------------------------------
 
     private var downX = 0f
     private var downY = 0f
+
+    private var lastX = 0f
     private var lastY = 0f
 
     private var lastTapTime = 0L
@@ -74,100 +79,29 @@ class VideoPlayerGestureView(
     private var volumeLevel = 0f
     private var playbackSpeed = 1f
 
-    private var autoAdjustDirection = 0f
+    private var brightnessValue = 0f
+
+    private var touchHandled = false
 
     private val minimumSpeed = 0.25f
     private val maximumSpeed = 4.0f
 
+    private val touchSlop = 25f
+    private val swipeDistance = 90f
+
     // ------------------------------------------------
-    // CONTINUOUS GESTURE ADJUSTMENT
+    // SINGLE TAP
     // ------------------------------------------------
 
-    private val autoAdjustRunnable = object : Runnable {
+    private val singleTapRunnable = Runnable {
 
-        override fun run() {
+        if (!longPressTriggered && gestureMode.isEmpty()) {
 
-            if (gestureMode.isEmpty()) {
-                return
+            if (isControllerFullyVisible) {
+                hideController()
+            } else {
+                showController()
             }
-
-            if (autoAdjustDirection == 0f) {
-                postDelayed(this, 40L)
-                return
-            }
-
-            when (gestureMode) {
-
-                "brightness" -> {
-
-                    val adjustment =
-                        autoAdjustDirection * 0.025f
-
-                    onBrightnessChange?.invoke(adjustment)
-                }
-
-                "volume" -> {
-
-                    volumeLevel =
-                        (
-                            volumeLevel +
-                                autoAdjustDirection * 0.025f
-                        ).coerceIn(0f, 1f)
-
-                    val maxVolume =
-                        audioManager.getStreamMaxVolume(
-                            AudioManager.STREAM_MUSIC
-                        )
-
-                    val newVolume =
-                        (volumeLevel * maxVolume)
-                            .roundToInt()
-                            .coerceIn(0, maxVolume)
-
-                    audioManager.setStreamVolume(
-                        AudioManager.STREAM_MUSIC,
-                        newVolume,
-                        0
-                    )
-
-                    onVolumeChange?.invoke(volumeLevel)
-                }
-
-                "speed" -> {
-
-                    playbackSpeed =
-                        (
-                            playbackSpeed +
-                                autoAdjustDirection * 0.025f
-                        ).coerceIn(
-                            minimumSpeed,
-                            maximumSpeed
-                        )
-
-                    onPlaybackSpeedChange?.invoke(playbackSpeed)
-
-                    onGestureIndicator?.invoke(
-                        "speed",
-                        playbackSpeed
-                    )
-                }
-            }
-
-            val indicatorValue =
-                when (gestureMode) {
-                    "volume" -> volumeLevel
-                    "speed" -> playbackSpeed
-                    else -> 0f
-                }
-
-            if (gestureMode != "speed") {
-                onGestureIndicator?.invoke(
-                    gestureMode,
-                    indicatorValue
-                )
-            }
-
-            postDelayed(this, 40L)
         }
     }
 
@@ -181,7 +115,10 @@ class VideoPlayerGestureView(
 
             longPressTriggered = true
 
-            // Speed overlay opens when the user releases.
+            onGestureIndicator?.invoke(
+                "longpress",
+                playbackSpeed
+            )
         }
     }
 
@@ -197,6 +134,10 @@ class VideoPlayerGestureView(
         val controller = findViewById<View>(
             androidx.media3.ui.R.id.exo_controller
         ) ?: return false
+
+        if (!controller.isShown) {
+            return false
+        }
 
         val playerLocation = IntArray(2)
         val controllerLocation = IntArray(2)
@@ -216,7 +157,7 @@ class VideoPlayerGestureView(
     }
 
     // ------------------------------------------------
-    // PICTURE-IN-PICTURE BUTTON INSTALLATION
+    // PIP BUTTON
     // ------------------------------------------------
 
     private fun installPictureInPictureButton() {
@@ -224,12 +165,14 @@ class VideoPlayerGestureView(
         if (pipButton != null) return
 
         val settingsButton: View? =
-            findViewById(androidx.media3.ui.R.id.exo_settings)
+            findViewById(
+                androidx.media3.ui.R.id.exo_settings
+            )
 
         if (settingsButton == null) {
 
-            // Media3 may still be creating its controller.
             if (pipInstallAttempts < 10) {
+
                 pipInstallAttempts++
 
                 postDelayed({
@@ -244,12 +187,12 @@ class VideoPlayerGestureView(
             settingsButton.parent as? ViewGroup
                 ?: return
 
-        // Prevent duplicate buttons.
         for (index in 0 until parent.childCount) {
 
             val child = parent.getChildAt(index)
 
             if (child.tag == "jepoymedia_pip") {
+
                 pipButton = child as? ImageButton
                 return
             }
@@ -290,15 +233,14 @@ class VideoPlayerGestureView(
             }
         }
 
-        // Use the same dimensions as the Settings button.
-        val originalParams = settingsButton.layoutParams
+        val originalParams =
+            settingsButton.layoutParams
 
         val newParams = ViewGroup.LayoutParams(
             originalParams.width,
             originalParams.height
         )
 
-        // Insert immediately before Settings.
         val settingsIndex =
             parent.indexOfChild(settingsButton)
 
@@ -322,23 +264,27 @@ class VideoPlayerGestureView(
     }
 
     // ------------------------------------------------
-    // TOUCH EVENT HANDLING
+    // TOUCH HANDLING
     // ------------------------------------------------
 
     override fun dispatchTouchEvent(
         event: MotionEvent
     ): Boolean {
 
-        // Do not apply video gestures to Media3 controls.
+        // Let Media3 buttons receive their own touches.
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
 
             controllerTouch =
-                isTouchOnController(event.x, event.y)
+                isTouchOnController(
+                    event.x,
+                    event.y
+                )
         }
 
         if (controllerTouch) {
 
-            val result = super.dispatchTouchEvent(event)
+            val result =
+                super.dispatchTouchEvent(event)
 
             if (
                 event.actionMasked == MotionEvent.ACTION_UP ||
@@ -353,18 +299,23 @@ class VideoPlayerGestureView(
         when (event.actionMasked) {
 
             // ----------------------------------------
-            // ACTION DOWN
+            // DOWN
             // ----------------------------------------
 
             MotionEvent.ACTION_DOWN -> {
 
+                removeCallbacks(singleTapRunnable)
+                removeCallbacks(longPressRunnable)
+
                 downX = event.x
                 downY = event.y
+
+                lastX = event.x
                 lastY = event.y
 
                 gestureMode = ""
                 longPressTriggered = false
-                autoAdjustDirection = 0f
+                touchHandled = false
 
                 playbackSpeed =
                     exoPlayer.playbackParameters.speed
@@ -391,121 +342,140 @@ class VideoPlayerGestureView(
                         0f
                     }
 
-                removeCallbacks(longPressRunnable)
-                removeCallbacks(autoAdjustRunnable)
-
                 postDelayed(
                     longPressRunnable,
                     500L
                 )
+
+                return true
             }
 
             // ----------------------------------------
-            // ACTION MOVE
+            // MOVE
             // ----------------------------------------
 
             MotionEvent.ACTION_MOVE -> {
 
-                val movedX =
-                    abs(event.x - downX)
+                val deltaX =
+                    event.x - downX
 
-                val movedY =
-                    abs(event.y - downY)
+                val deltaY =
+                    event.y - downY
 
-                val isCenterTouch =
-                    downX > width * 0.30f &&
-                        downX < width * 0.70f
+                val movedX = abs(deltaX)
+                val movedY = abs(deltaY)
 
-                // Cancel long press when the user moves.
+                // Cancel long press after movement.
                 if (
                     !longPressTriggered &&
-                    (movedX > 25f || movedY > 25f)
+                    (movedX > touchSlop ||
+                        movedY > touchSlop)
                 ) {
                     removeCallbacks(longPressRunnable)
                 }
 
-                // Center long press + vertical movement
-                // activates continuous playback speed.
+                // Horizontal swipe:
+                // previous / next queue item.
                 if (
-                    longPressTriggered &&
-                    isCenterTouch &&
                     gestureMode.isEmpty() &&
-                    movedY > 20f &&
-                    movedY > movedX * 1.2f
+                    movedX > swipeDistance &&
+                    movedX > movedY * 1.3f
                 ) {
 
-                    gestureMode = "speed"
+                    gestureMode = "horizontal"
 
-                    lastY = event.y
-                    autoAdjustDirection = 0f
+                    removeCallbacks(singleTapRunnable)
 
-                    removeCallbacks(autoAdjustRunnable)
+                    val direction =
+                        if (deltaX < 0f) {
+                            1
+                        } else {
+                            -1
+                        }
 
-                    postDelayed(
-                        autoAdjustRunnable,
-                        40L
-                    )
+                    onHorizontalSwipe?.invoke(direction)
 
-                    onGestureIndicator?.invoke(
-                        "speed",
-                        playbackSpeed
-                    )
+                    touchHandled = true
 
                     return true
                 }
 
-                // Brightness and volume gestures.
+                // Vertical gesture classification.
                 if (
                     gestureMode.isEmpty() &&
-                    !longPressTriggered &&
                     movedY > 35f &&
                     movedY > movedX * 1.2f
                 ) {
 
                     gestureMode =
-                        if (downX < width / 2f) {
-                            "brightness"
-                        } else {
-                            "volume"
+                        when {
+                            longPressTriggered &&
+                                downX > width * 0.30f &&
+                                downX < width * 0.70f -> {
+                                "speed"
+                            }
+
+                            downX < width / 2f -> {
+                                "brightness"
+                            }
+
+                            else -> {
+                                "volume"
+                            }
                         }
+
+                    removeCallbacks(singleTapRunnable)
                 }
 
                 if (gestureMode.isNotEmpty()) {
 
-                    val deltaY =
+                    val delta =
                         lastY - event.y
 
+                    lastX = event.x
                     lastY = event.y
 
-                    if (abs(deltaY) > 0.5f) {
-
-                        autoAdjustDirection =
-                            if (deltaY > 0f) {
-                                1f
-                            } else {
-                                -1f
-                            }
-                    }
-
                     val viewHeight =
-                        height.coerceAtLeast(1).toFloat()
+                        height.coerceAtLeast(1)
+                            .toFloat()
 
                     when (gestureMode) {
+
+                        // --------------------------------
+                        // BRIGHTNESS
+                        // --------------------------------
 
                         "brightness" -> {
 
                             val change =
-                                (deltaY / viewHeight) * 1.5f
+                                (delta / viewHeight) * 1.5f
 
-                            onBrightnessChange?.invoke(change)
+                            brightnessValue =
+                                (
+                                    brightnessValue +
+                                        change
+                                ).coerceIn(0f, 1f)
+
+                            onBrightnessChange?.invoke(
+                                change
+                            )
+
+                            onGestureIndicator?.invoke(
+                                "brightness",
+                                brightnessValue
+                            )
                         }
+
+                        // --------------------------------
+                        // VOLUME
+                        // --------------------------------
 
                         "volume" -> {
 
                             volumeLevel =
                                 (
                                     volumeLevel +
-                                        (deltaY / viewHeight) * 1.5f
+                                        (delta / viewHeight) * 1.5f
                                 ).coerceIn(0f, 1f)
 
                             val maxVolume =
@@ -514,9 +484,14 @@ class VideoPlayerGestureView(
                                 )
 
                             val newVolume =
-                                (volumeLevel * maxVolume)
-                                    .roundToInt()
-                                    .coerceIn(0, maxVolume)
+                                (
+                                    volumeLevel *
+                                        maxVolume
+                                    ).roundToInt()
+                                        .coerceIn(
+                                            0,
+                                            maxVolume
+                                        )
 
                             audioManager.setStreamVolume(
                                 AudioManager.STREAM_MUSIC,
@@ -524,68 +499,72 @@ class VideoPlayerGestureView(
                                 0
                             )
 
-                            onVolumeChange?.invoke(volumeLevel)
+                            onVolumeChange?.invoke(
+                                volumeLevel
+                            )
+
+                            onGestureIndicator?.invoke(
+                                "volume",
+                                volumeLevel
+                            )
                         }
+
+                        // --------------------------------
+                        // PLAYBACK SPEED
+                        // --------------------------------
 
                         "speed" -> {
 
                             playbackSpeed =
                                 (
                                     playbackSpeed +
-                                        (deltaY / viewHeight) * 3f
+                                        (delta / viewHeight) * 3f
                                 ).coerceIn(
                                     minimumSpeed,
                                     maximumSpeed
                                 )
 
-                            onPlaybackSpeedChange?.invoke(playbackSpeed)
+                            onPlaybackSpeedChange?.invoke(
+                                playbackSpeed
+                            )
+
+                            onGestureIndicator?.invoke(
+                                "speed",
+                                playbackSpeed
+                            )
                         }
                     }
 
-                    val indicatorValue =
-                        when (gestureMode) {
-                            "volume" -> volumeLevel
-                            "speed" -> playbackSpeed
-                            else -> 0f
-                        }
-
-                    onGestureIndicator?.invoke(
-                        gestureMode,
-                        indicatorValue
-                    )
-
-                    removeCallbacks(autoAdjustRunnable)
-
-                    postDelayed(
-                        autoAdjustRunnable,
-                        40L
-                    )
+                    touchHandled = true
 
                     return true
                 }
             }
 
             // ----------------------------------------
-            // ACTION UP
+            // UP
             // ----------------------------------------
 
             MotionEvent.ACTION_UP -> {
 
                 removeCallbacks(longPressRunnable)
-                removeCallbacks(autoAdjustRunnable)
 
+                // Horizontal or vertical gesture ended.
                 if (gestureMode.isNotEmpty()) {
 
                     gestureMode = ""
-                    autoAdjustDirection = 0f
+
+                    touchHandled = false
 
                     return true
                 }
 
-                // Long press without sliding opens speed panel.
+                // Long press opens the speed panel.
                 if (longPressTriggered) {
 
                     onLongPress?.invoke()
+
+                    longPressTriggered = false
 
                     return true
                 }
@@ -602,65 +581,113 @@ class VideoPlayerGestureView(
                 val deltaY =
                     abs(event.y - lastTapY)
 
-                // Double tap to seek 10 seconds.
+                // ----------------------------------------
+                // DOUBLE TAP
+                // ----------------------------------------
+
                 if (
                     deltaTime in 1..350 &&
                     deltaX < 60f &&
                     deltaY < 60f
                 ) {
 
-                    if (event.x < width / 2f) {
-
-                        val newPosition =
-                            (
-                                exoPlayer.currentPosition -
-                                    10_000L
-                            ).coerceAtLeast(0L)
-
-                        exoPlayer.seekTo(newPosition)
-
-                    } else {
-
-                        val newPosition =
-                            exoPlayer.currentPosition +
-                                10_000L
-
-                        val duration =
-                            exoPlayer.duration
-
-                        exoPlayer.seekTo(
-                            if (duration > 0L) {
-                                newPosition.coerceAtMost(duration)
-                            } else {
-                                newPosition
-                            }
-                        )
-                    }
+                    removeCallbacks(singleTapRunnable)
 
                     lastTapTime = 0L
+
+                    when {
+
+                        // Left: rewind 10 seconds.
+                        event.x < width * 0.35f -> {
+
+                            val position =
+                                (
+                                    exoPlayer.currentPosition -
+                                        10_000L
+                                ).coerceAtLeast(0L)
+
+                            exoPlayer.seekTo(position)
+
+                            onGestureIndicator?.invoke(
+                                "rewind",
+                                position.toFloat()
+                            )
+                        }
+
+                        // Right: forward 10 seconds.
+                        event.x > width * 0.65f -> {
+
+                            val position =
+                                exoPlayer.currentPosition +
+                                    10_000L
+
+                            val duration =
+                                exoPlayer.duration
+
+                            exoPlayer.seekTo(
+                                if (duration > 0L) {
+                                    position.coerceAtMost(
+                                        duration
+                                    )
+                                } else {
+                                    position
+                                }
+                            )
+
+                            onGestureIndicator?.invoke(
+                                "forward",
+                                position.toFloat()
+                            )
+                        }
+
+                        // Center: play / pause.
+                        else -> {
+
+                            if (exoPlayer.isPlaying) {
+                                exoPlayer.pause()
+                            } else {
+                                exoPlayer.play()
+                            }
+                        }
+                    }
 
                     return true
                 }
 
+                // ----------------------------------------
+                // SINGLE TAP
+                // ----------------------------------------
+
                 lastTapTime = now
                 lastTapX = event.x
                 lastTapY = event.y
+
+                postDelayed(
+                    singleTapRunnable,
+                    350L
+                )
+
+                return true
             }
 
             // ----------------------------------------
-            // ACTION CANCEL
+            // CANCEL
             // ----------------------------------------
 
             MotionEvent.ACTION_CANCEL -> {
 
+                removeCallbacks(singleTapRunnable)
                 removeCallbacks(longPressRunnable)
-                removeCallbacks(autoAdjustRunnable)
 
                 gestureMode = ""
-                autoAdjustDirection = 0f
+                longPressTriggered = false
+                touchHandled = false
+
+                return true
             }
         }
 
-        return super.dispatchTouchEvent(event)
+        return true
     }
 }
+

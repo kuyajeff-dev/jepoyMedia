@@ -19,7 +19,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 
 import com.jepoyd.jepoymedia.data.model.Video
-import com.jepoyd.jepoymedia.data.repository.VideoRepository
 import com.jepoyd.jepoymedia.player.MusicPlaybackManager
 
 import com.jepoyd.jepoymedia.ui.music.EqualizerScreen
@@ -58,6 +57,7 @@ fun JepoyMediaApp() {
         mutableStateOf<Video?>(null)
     }
 
+    // Shared video list from VideoLibraryScreen.
     var videoList by remember {
         mutableStateOf<List<Video>>(emptyList())
     }
@@ -128,7 +128,7 @@ fun JepoyMediaApp() {
                                 context,
                                 selectedPermission
                             ) == PackageManager.PERMISSION_GRANTED
-                        )
+                    )
 
             if (fullAccess || selectedAccess) {
 
@@ -292,10 +292,10 @@ fun JepoyMediaApp() {
 
                                 VideoLibraryScreen(
                                     onVideoClick = { video ->
-                                        videoList =
-                                            VideoRepository.getVideos(context)
-
                                         selectedVideo = video
+                                    },
+                                    onVideosLoaded = { loadedVideos ->
+                                        videoList = loadedVideos
                                     }
                                 )
                             }

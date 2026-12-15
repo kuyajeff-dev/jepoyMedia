@@ -1,10 +1,8 @@
 
 package com.jepoyd.jepoymedia.ui.video
 
-import android.app.Activity
 import android.content.Context
-import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
+import android.app.Activity
 import android.os.Build
 import android.widget.Toast
 
@@ -12,21 +10,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,21 +37,57 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val VideoBackground = Color(0xFF100D18)
-private val VideoSurface = Color(0xFF1C1727)
-private val VideoPurple = Color(0xFF9B6DFF)
-private val VideoWhite = Color(0xFFF8F5FF)
-private val VideoMuted = Color(0xFFAAA2B8)
-private val VideoProgressTrack = Color(0xFF3A3048)
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+
+import androidx.compose.material3.FloatingActionButton
+
+import androidx.compose.runtime.snapshotFlow
+
+import androidx.media3.common.MediaItem
+
+import com.jepoyd.jepoymedia.ui.floating.FloatingVideoManager
+
+import kotlinx.coroutines.flow.collect
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+
+import androidx.compose.material3.FloatingActionButton
+
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.shape.RoundedCornerShape
+
+import androidx.media3.common.Player
+
+internal val VideoBackground = Color(0xFF100D18)
+internal val VideoSurface = Color(0xFF1C1727)
+internal val VideoPurple = Color(0xFF9B6DFF)
+internal val VideoWhite = Color(0xFFF8F5FF)
+internal val VideoMuted = Color(0xFFAAA2B8)
+internal val VideoProgressTrack = Color(0xFF3A3048)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoLibraryScreen(
-    onVideoClick: (Video) -> Unit
+    onVideoClick: (Video) -> Unit,
+    onVideosLoaded: (List<Video>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var videos by remember {
         mutableStateOf<List<Video>>(emptyList())
@@ -108,26 +136,101 @@ fun VideoLibraryScreen(
     var isGridView by remember {
         mutableStateOf(false)
     }
-    val lifecycleOwner = LocalLifecycleOwner.current
 
-DisposableEffect(lifecycleOwner) {
+    // Scroll states.
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
 
-    val observer = LifecycleEventObserver { _, event ->
+    // Floating button visibility.
+    var showFloatingButton by remember {
+        mutableStateOf(true)
+    }
 
-        if (event == Lifecycle.Event.ON_RESUME) {
-            refreshKey++
+    // Playback progress manager.
+    val progressManager = remember(context) {
+        VideoProgressManager(context)
+    }
+
+    // Refresh when returning to the library.
+    DisposableEffect(lifecycleOwner) {
+
+        val observer = LifecycleEventObserver { _, event ->
+
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshKey++
+            }
+        }
+
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
-    lifecycleOwner.lifecycle.addObserver(observer)
+    // Detect scrolling direction.
+    LaunchedEffect(isGridView) {
 
-    onDispose {
-        lifecycleOwner.lifecycle.removeObserver(observer)
+        var previousIndex = 0
+        var previousOffset = 0
+
+        showFloatingButton = true
+
+        if (isGridView) {
+
+            snapshotFlow {
+                gridState.firstVisibleItemIndex to
+                    gridState.firstVisibleItemScrollOffset
+            }.collect { (index, offset) ->
+
+                val movingDown =
+                    index > previousIndex ||
+                    (index == previousIndex && offset > previousOffset)
+
+                val movingUp =
+                    index < previousIndex ||
+                    (index == previousIndex && offset < previousOffset)
+
+                if (movingDown) {
+                    showFloatingButton = false
+                } else if (movingUp) {
+                    showFloatingButton = true
+                }
+
+                previousIndex = index
+                previousOffset = offset
+            }
+
+        } else {
+
+            snapshotFlow {
+                listState.firstVisibleItemIndex to
+                    listState.firstVisibleItemScrollOffset
+            }.collect { (index, offset) ->
+
+                val movingDown =
+                    index > previousIndex ||
+                    (index == previousIndex && offset > previousOffset)
+
+                val movingUp =
+                    index < previousIndex ||
+                    (index == previousIndex && offset < previousOffset)
+
+                if (movingDown) {
+                    showFloatingButton = false
+                } else if (movingUp) {
+                    showFloatingButton = true
+                }
+
+                previousIndex = index
+                previousOffset = offset
+            }
+        }
     }
-}
 
-    // Refresh video library and playback progress.
+    // Load videos and playback progress.
     LaunchedEffect(refreshKey) {
+
         isLoading = true
 
         val loadedVideos = withContext(Dispatchers.IO) {
@@ -172,10 +275,12 @@ DisposableEffect(lifecycleOwner) {
         progressMap = loadedProgress
         watchedMap = loadedWatched
 
+        onVideosLoaded(loadedVideos)
+
         isLoading = false
     }
 
-    // Handle Android system permission result.
+    // Permission launcher for rename and delete.
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -233,6 +338,7 @@ DisposableEffect(lifecycleOwner) {
             }
 
         } else {
+
             Toast.makeText(
                 context,
                 "Permission was cancelled or denied",
@@ -245,11 +351,12 @@ DisposableEffect(lifecycleOwner) {
         pendingRenameName = ""
     }
 
-    // Perform the actual rename.
+    // Rename video.
     fun performRename(
         video: Video,
         enteredName: String
     ) {
+
         val originalExtension = video.displayName
             .substringAfterLast('.', "")
             .let {
@@ -277,6 +384,7 @@ DisposableEffect(lifecycleOwner) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 
             try {
+
                 pendingVideo = video
                 pendingAction = "rename"
                 pendingRenameName = finalName
@@ -337,7 +445,7 @@ DisposableEffect(lifecycleOwner) {
         }
     }
 
-    // Perform the actual deletion.
+    // Delete video.
     fun performDelete(video: Video) {
 
         deleteVideo = null
@@ -345,6 +453,7 @@ DisposableEffect(lifecycleOwner) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 
             try {
+
                 pendingVideo = video
                 pendingAction = "delete"
 
@@ -402,453 +511,49 @@ DisposableEffect(lifecycleOwner) {
         }
     }
 
-    Column(
+    // Start floating playback using the last played videos
+    val resumeLastVideo: () -> Unit = {
+    if (videos.isEmpty()) {
+        Toast.makeText(
+            context,
+            "No videos available",
+            Toast.LENGTH_SHORT
+        ).show()
+    } else {
+        val progressManager = VideoProgressManager(context)
+
+        val lastPlayedId =
+            progressManager.getLastPlayedVideoId()
+
+        val selectedVideo = videos.firstOrNull {
+            it.id.toString() == lastPlayedId
+        } ?: videos.first()
+
+        onVideoClick(selectedVideo)
+    }
+}
+
+    // Main screen.
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(VideoBackground)
-            .padding(horizontal = 18.dp)
     ) {
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Text(
-            text = "My Videos",
-            color = VideoWhite,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(modifier = Modifier.height(5.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-
-            Text(
-                text = "${videos.size} videos on your device",
-                color = VideoMuted,
-                fontSize = 13.sp
-            )
-
-            Row(
-                modifier = Modifier
-                    .background(
-                        VideoSurface,
-                        RoundedCornerShape(10.dp)
-                    )
-                    .padding(3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-            IconButton(
-    onClick = {
-        refreshKey++
-    }
-) {
-    Text(
-        text = "↻",
-        color = VideoPurple,
-        fontSize = 24.sp
-    )
-}
-
-                // Single Grid/List toggle button.
-                IconButton(
-                    onClick = {
-                        isGridView = !isGridView
-                    }
-                ) {
-                    Text(
-                        text = if (isGridView) "☷" else "▦",
-                        color = VideoPurple,
-                        fontSize = 21.sp
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        when {
-
-            isLoading -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(
-                        color = VideoPurple
-                    )
-                }
-            }
-
-            videos.isEmpty() -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-
-                        Text(
-                            text = "▶",
-                            color = VideoPurple,
-                            fontSize = 48.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Text(
-                            text = "No videos found",
-                            color = VideoWhite,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Text(
-                            text = "Videos stored on your device will appear here.",
-                            color = VideoMuted,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            }
-
-            else -> {
-
-                if (isGridView) {
-
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 20.dp)
-                    ) {
-                        items(
-                            items = videos,
-                            key = { it.id }
-                        ) { video ->
-
-                            VideoGridItem(
-                                video = video,
-                                progress = progressMap[video.id] ?: 0f,
-                                watchedDuration = watchedMap[video.id] ?: 0L,
-                                onClick = {
-                                    onVideoClick(video)
-                                },
-                                onRename = {
-                                    renameText = video.displayName
-                                    renameVideo = video
-                                },
-                                onDelete = {
-                                    deleteVideo = video
-                                }
-                            )
-                        }
-                    }
-
-                } else {
-
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 20.dp)
-                    ) {
-                        items(
-                            items = videos,
-                            key = { it.id }
-                        ) { video ->
-
-                            VideoListItem(
-                                video = video,
-                                progress = progressMap[video.id] ?: 0f,
-                                watchedDuration = watchedMap[video.id] ?: 0L,
-                                onClick = {
-                                    onVideoClick(video)
-                                },
-                                onRename = {
-                                    renameText = video.displayName
-                                    renameVideo = video
-                                },
-                                onDelete = {
-                                    deleteVideo = video
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Rename dialog.
-    renameVideo?.let { video ->
-
-        AlertDialog(
-            onDismissRequest = {
-                renameVideo = null
-            },
-            containerColor = VideoSurface,
-            title = {
-                Text(
-                    text = "Rename video",
-                    color = VideoWhite
-                )
-            },
-            text = {
-                Column {
-                    Text(
-                        text = "Enter the new filename:",
-                        color = VideoMuted,
-                        fontSize = 13.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = renameText,
-                        onValueChange = {
-                            renameText = it
-                        },
-                        singleLine = true,
-                        textStyle = LocalTextStyle.current.copy(
-                            color = VideoWhite
-                        ),
-                        colors = TextFieldDefaults.outlinedTextFieldColors(
-                            focusedBorderColor = VideoPurple,
-                            unfocusedBorderColor = VideoMuted,
-                            cursorColor = VideoPurple,
-                            textColor = VideoWhite
-                        )
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        performRename(video, renameText)
-                    },
-                    enabled = renameText.isNotBlank()
-                ) {
-                    Text(
-                        "Rename",
-                        color = VideoPurple
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        renameVideo = null
-                    }
-                ) {
-                    Text(
-                        "Cancel",
-                        color = VideoMuted
-                    )
-                }
-            }
-        )
-    }
-
-    // Delete confirmation dialog.
-    deleteVideo?.let { video ->
-
-        AlertDialog(
-            onDismissRequest = {
-                deleteVideo = null
-            },
-            containerColor = VideoSurface,
-            title = {
-                Text(
-                    text = "Delete video?",
-                    color = VideoWhite
-                )
-            },
-            text = {
-                Text(
-                    text = "Are you sure you want to permanently delete \"${video.displayName}\" from your device?",
-                    color = VideoMuted
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        performDelete(video)
-                    }
-                ) {
-                    Text(
-                        "Delete",
-                        color = Color(0xFFFF6B6B)
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        deleteVideo = null
-                    }
-                ) {
-                    Text(
-                        "Cancel",
-                        color = VideoMuted
-                    )
-                }
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun VideoListItem(
-    video: Video,
-    progress: Float,
-    watchedDuration: Long,
-    onClick: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val context = LocalContext.current
-
-    var thumbnail by remember(video.uri) {
-        mutableStateOf<Bitmap?>(null)
-    }
-
-    var menuExpanded by remember {
-        mutableStateOf(false)
-    }
-
-    // Load actual video thumbnail.
-    LaunchedEffect(video.uri) {
-
-        thumbnail = withContext(Dispatchers.IO) {
-
-            val retriever = MediaMetadataRetriever()
-
-            try {
-                retriever.setDataSource(
-                    context.applicationContext,
-                    video.uri
-                )
-
-                retriever.getFrameAtTime(
-                    1_000_000L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                ) ?: retriever.getFrameAtTime(
-                    -1L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                )
-
-            } catch (e: Exception) {
-                null
-
-            } finally {
-                try {
-                    retriever.release()
-                } catch (_: Exception) {
-                }
-            }
-        }
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                VideoSurface,
-                RoundedCornerShape(16.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-
-        // Video thumbnail.
-        Box(
-            modifier = Modifier
-                .size(width = 88.dp, height = 68.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF302541)),
-            contentAlignment = Alignment.Center
-        ) {
-            if (thumbnail != null) {
-
-                Image(
-                    bitmap = thumbnail!!.asImageBitmap(),
-                    contentDescription = video.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-
-            } else {
-
-                Text(
-                    text = "▶",
-                    color = VideoPurple,
-                    fontSize = 28.sp
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.width(13.dp))
 
         Column(
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp)
         ) {
 
+            Spacer(modifier = Modifier.height(20.dp))
+
             Text(
-                text = video.title,
+                text = "My Videos",
                 color = VideoWhite,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold
             )
-
-            Spacer(modifier = Modifier.height(5.dp))
-
-            Text(
-                text = video.folderName,
-                color = VideoMuted,
-                fontSize = 11.sp,
-                maxLines = 1
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = formatVideoDuration(video.duration),
-                color = VideoPurple,
-                fontSize = 11.sp
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Playback progress bar.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(VideoProgressTrack)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(
-                            progress.coerceIn(0f, 1f)
-                        )
-                        .fillMaxHeight()
-                        .background(
-                            VideoPurple,
-                            RoundedCornerShape(50)
-                        )
-                )
-            }
 
             Spacer(modifier = Modifier.height(5.dp))
 
@@ -859,325 +564,230 @@ private fun VideoListItem(
             ) {
 
                 Text(
-                    text = "${formatVideoDuration(watchedDuration)} / ${formatVideoDuration(video.duration)}",
+                    text = "${videos.size} videos on your device",
                     color = VideoMuted,
-                    fontSize = 10.sp
+                    fontSize = 13.sp
                 )
 
-                Text(
-                    text = "${(progress * 100).toInt()}%",
-                    color = VideoPurple,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        // Three-dot menu.
-        Box {
-
-            IconButton(
-                onClick = {
-                    menuExpanded = true
-                },
-                modifier = Modifier.size(36.dp)
-            ) {
-                Text(
-                    text = "⋮",
-                    color = VideoWhite,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = {
-                    menuExpanded = false
-                },
-                modifier = Modifier.background(VideoSurface)
-            ) {
-
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            "Rename",
-                            color = VideoWhite
+                Row(
+                    modifier = Modifier
+                        .background(
+                            VideoSurface,
+                            RoundedCornerShape(10.dp)
                         )
-                    },
-                    leadingIcon = {
+                        .padding(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+
+                    IconButton(
+                        onClick = {
+                            refreshKey++
+                        }
+                    ) {
                         Text(
-                            "✎",
+                            text = "↻",
                             color = VideoPurple,
-                            fontSize = 18.sp
+                            fontSize = 24.sp
                         )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onRename()
                     }
-                )
 
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            "Delete",
-                            color = Color(0xFFFF6B6B)
-                        )
-                    },
-                    leadingIcon = {
-                        Text(
-                            "✕",
-                            color = Color(0xFFFF6B6B),
-                            fontSize = 18.sp
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onDelete()
-                    }
-                )
-            }
-        }
-    }
-}
-
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun VideoGridItem(
-    video: Video,
-    progress: Float,
-    watchedDuration: Long,
-    onClick: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val context = LocalContext.current
-
-    var thumbnail by remember(video.uri) {
-        mutableStateOf<Bitmap?>(null)
-    }
-
-    var menuExpanded by remember {
-        mutableStateOf(false)
-    }
-
-    // Load actual video thumbnail.
-    LaunchedEffect(video.uri) {
-        thumbnail = withContext(Dispatchers.IO) {
-
-            val retriever = MediaMetadataRetriever()
-
-            try {
-                retriever.setDataSource(
-                    context.applicationContext,
-                    video.uri
-                )
-
-                retriever.getFrameAtTime(
-                    1_000_000L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                ) ?: retriever.getFrameAtTime(
-                    -1L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                )
-
-            } catch (e: Exception) {
-                null
-
-            } finally {
-                try {
-                    retriever.release()
-                } catch (_: Exception) {
-                }
-            }
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                VideoSurface,
-                RoundedCornerShape(14.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(9.dp)
-    ) {
-
-        // Thumbnail and duration.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(9.dp))
-                .background(Color(0xFF302541))
-        ) {
-            if (thumbnail != null) {
-                Image(
-                    bitmap = thumbnail!!.asImageBitmap(),
-                    contentDescription = video.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "▶",
-                        color = VideoPurple,
-                        fontSize = 30.sp
-                    )
-                }
-            }
-
-            // Duration badge.
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(5.dp)
-                    .background(
-                        Color.Black.copy(alpha = 0.75f),
-                        RoundedCornerShape(4.dp)
-                    )
-                    .padding(
-                        horizontal = 6.dp,
-                        vertical = 3.dp
-                    )
-            ) {
-                Text(
-                    text = formatVideoDuration(video.duration),
-                    color = Color.White,
-                    fontSize = 10.sp
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(9.dp))
-
-        // Video title and menu.
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = video.title,
-                color = VideoWhite,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                modifier = Modifier.weight(1f)
-            )
-
-            Box {
-                IconButton(
-                    onClick = {
-                        menuExpanded = true
-                    },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Text(
-                        text = "⋮",
-                        color = VideoWhite,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = {
-                        menuExpanded = false
-                    },
-                    modifier = Modifier.background(VideoSurface)
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text("Rename", color = VideoWhite)
-                        },
+                    IconButton(
                         onClick = {
-                            menuExpanded = false
-                            onRename()
+                            isGridView = !isGridView
                         }
-                    )
+                    ) {
+                        Text(
+                            text = if (isGridView) "☷" else "▦",
+                            color = VideoPurple,
+                            fontSize = 21.sp
+                        )
+                    }
+                }
+            }
 
-                    DropdownMenuItem(
-                        text = {
+            Spacer(modifier = Modifier.height(16.dp))
+
+            when {
+
+                isLoading -> {
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = VideoPurple
+                        )
+                    }
+                }
+
+                videos.isEmpty() -> {
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+
                             Text(
-                                "Delete",
-                                color = Color(0xFFFF6B6B)
+                                text = "▶",
+                                color = VideoPurple,
+                                fontSize = 48.sp
                             )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Text(
+                                text = "No videos found",
+                                color = VideoWhite,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Text(
+                                text = "Videos stored on your device will appear here.",
+                                color = VideoMuted,
+                                fontSize = 12.sp
+                            )
                         }
-                    )
+                    }
+                }
+
+                else -> {
+
+                    if (isGridView) {
+
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            state = gridState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(bottom = 20.dp)
+                        ) {
+
+                            items(
+                                items = videos,
+                                key = { it.id }
+                            ) { video ->
+
+                                VideoGridItem(
+                                    video = video,
+                                    progress = progressMap[video.id] ?: 0f,
+                                    watchedDuration = watchedMap[video.id] ?: 0L,
+                                    onClick = {
+                                        onVideoClick(video)
+                                    },
+                                    onRename = {
+                                        renameText = video.displayName
+                                        renameVideo = video
+                                    },
+                                    onDelete = {
+                                        deleteVideo = video
+                                    }
+                                )
+                            }
+                        }
+
+                    } else {
+
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(bottom = 20.dp)
+                        ) {
+
+                            items(
+                                items = videos,
+                                key = { it.id }
+                            ) { video ->
+
+                                VideoListItem(
+                                    video = video,
+                                    progress = progressMap[video.id] ?: 0f,
+                                    watchedDuration = watchedMap[video.id] ?: 0L,
+                                    onClick = {
+                                        onVideoClick(video)
+                                    },
+                                    onRename = {
+                                        renameText = video.displayName
+                                        renameVideo = video
+                                    },
+                                    onDelete = {
+                                        deleteVideo = video
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        Text(
-            text = video.folderName,
-            color = VideoMuted,
-            fontSize = 10.sp,
-            maxLines = 1
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Playback progress bar.
-        Box(
+        // Animated floating play button.
+        AnimatedVisibility(
+            visible = showFloatingButton &&
+                !isLoading &&
+                videos.isNotEmpty(),
             modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(50))
-                .background(VideoProgressTrack)
+                .align(Alignment.BottomEnd)
+                .padding(
+                    end = 18.dp,
+                    bottom = 90.dp
+                ),
+            enter = fadeIn() +
+                slideInVertically { it / 2 },
+            exit = fadeOut() +
+                slideOutVertically { it / 2 }
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(
-                        progress.coerceIn(0f, 1f)
-                    )
-                    .fillMaxHeight()
-                    .background(
-                        VideoPurple,
-                        RoundedCornerShape(50)
-                    )
-            )
+
+            FloatingActionButton(
+                onClick = resumeLastVideo,
+                containerColor = VideoPurple,
+                contentColor = VideoWhite
+            ) {
+
+                Text(
+                    text = "▶",
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
-
-        Spacer(modifier = Modifier.height(5.dp))
-
-        Text(
-            text = "${(progress * 100).toInt()}% watched",
-            color = VideoMuted,
-            fontSize = 10.sp
-        )
     }
-}
 
-private fun formatVideoDuration(duration: Long): String {
-
-    val totalSeconds = duration.coerceAtLeast(0L) / 1000
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-
-    return if (hours > 0) {
-        String.format(
-            "%d:%02d:%02d",
-            hours,
-            minutes,
-            seconds
-        )
-    } else {
-        String.format(
-            "%02d:%02d",
-            minutes,
-            seconds
-        )
-    }
+    VideoLibraryDialogs(
+        renameVideo = renameVideo,
+        renameText = renameText,
+        onRenameTextChange = {
+            renameText = it
+        },
+        onRenameDismiss = {
+            renameVideo = null
+        },
+        onRenameConfirm = { video, name ->
+            performRename(video, name)
+        },
+        deleteVideo = deleteVideo,
+        onDeleteDismiss = {
+            deleteVideo = null
+        },
+        onDeleteConfirm = { video ->
+            performDelete(video)
+        }
+    )
 }

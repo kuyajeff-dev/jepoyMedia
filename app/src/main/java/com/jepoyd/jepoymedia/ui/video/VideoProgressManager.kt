@@ -14,6 +14,11 @@ class VideoProgressManager(context: Context) {
             Context.MODE_PRIVATE
         )
 
+    companion object {
+        private const val KEY_LAST_PLAYED_VIDEO =
+            "last_played_video_id"
+    }
+
     private fun positionKey(videoId: String) =
         "video_position_$videoId"
 
@@ -22,6 +27,21 @@ class VideoProgressManager(context: Context) {
 
     private fun durationKey(videoId: String) =
         "video_duration_$videoId"
+
+    // Save the most recently selected video.
+    fun saveLastPlayedVideo(videoId: String) {
+        preferences.edit()
+            .putString(KEY_LAST_PLAYED_VIDEO, videoId)
+            .apply()
+    }
+
+    // Retrieve the last played video ID.
+    fun getLastPlayedVideoId(): String? {
+        return preferences.getString(
+            KEY_LAST_PLAYED_VIDEO,
+            null
+        )
+    }
 
     fun getSavedPosition(videoId: String): Long {
         return preferences.getLong(
@@ -94,3 +114,4 @@ class VideoProgressManager(context: Context) {
         editor.apply()
     }
 }
+
